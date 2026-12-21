@@ -1,0 +1,46 @@
+name: Backend CI (PHP)
+
+on:
+  push:
+    branches: [main, develop, 'feature/**']
+    paths: ['backend-php/**', '.github/workflows/backend-ci.yml']
+  pull_request:
+    paths: ['backend-php/**', '.github/workflows/backend-ci.yml']
+
+defaults:
+  run:
+    working-directory: backend-php
+
+jobs:
+  php:
+    name: Lint, PHPStan, PHPUnit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: pdo, pdo_sqlite, mbstring
+          tools: composer:v2
+          coverage: none
+      - name: Cache Composer
+        uses: actions/cache@v4
+        with:
+          path: ~/.composer/cache
+          key: composer-${{ hashFiles('backend-php/composer.json', 'backend-php/composer.lock') }}
+      - run: composer install --prefer-dist --no-progress --no-interaction
+      - name: Syntax check (php -l)
+        run: composer run lint
+      - name: Static analysis (PHPStan)
+        run: composer run stan
+      - name: Unit tests (PHPUnit)
+        run: composer run test -- --log-junit build/junit.xml
+      - name: Build artifact (production vendor + sources)
+        run: |
+          composer install --no-dev --optimize-autoloader --no-interaction
+          mkdir -p build && tar czf build/backend-php.tgz src public vendor composer.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: backend-php-build
+          path: backend-php/build/

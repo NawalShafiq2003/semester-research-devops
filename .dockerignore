@@ -1,0 +1,13 @@
+**/node_modules
+**/vendor
+**/venv
+**/.venv
+**/__pycache__
+**/.next
+.git
+paper
+docs
+research
+.env
+dataset/covtype.csv
+ml-service/models/metrics.json

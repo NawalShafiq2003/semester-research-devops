@@ -1,0 +1,10 @@
+.env
+*.pem
+__pycache__/
+*.pyc
+ml-service/model/*.pkl
+paper/*.aux
+paper/*.log
+paper/*.out
+paper/*.bbl
+paper/*.blg

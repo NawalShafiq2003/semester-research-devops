@@ -1,0 +1,78 @@
+\documentclass[conference]{IEEEtran}
+\usepackage{graphicx,booktabs,xcolor,url,hyperref,listings}
+\newcommand{\todo}[1]{\textcolor{red}{[#1]}}
+\lstset{basicstyle=\ttfamily\scriptsize,breaklines=true,frame=single}
+
+\begin{document}
+\title{Forest Cover Type Classification as a Reproducible Multi-Technology System: PHP, Flask, Next.js, Docker, GitHub Actions, AWS EC2 and Ansible}
+\author{\IEEEauthorblockN{Nawal}
+\IEEEauthorblockA{Department of Creative Technologies, Air University, Islamabad, Pakistan\\
+232020@students.au.edu.pk}}
+\maketitle
+
+\begin{abstract}
+We present an end-to-end, reproducible implementation of a forest cover type classifier on the UCI Covertype data. A Random Forest (100 trees, depth 11) is compared with a Logistic Regression baseline (76.11\% vs.\ 72.54\% accuracy). The forest is exported to JSON and executed natively inside a PHP REST API, with a scikit-learn Flask service kept as a bit-exact reference, and a Next.js interface on top. The system is containerised with Docker Compose, validated by three GitHub Actions pipelines (two independent plus one combined end-to-end gate), deployed on AWS EC2 and configured with an idempotent Ansible playbook. All code, data and the manuscript are public so that every reported number can be regenerated with a single command.
+\end{abstract}
+
+\begin{IEEEkeywords}
+Reproducible research, DevOps, Docker, CI/CD, Random Forest, Covertype
+\end{IEEEkeywords}
+
+\section{Introduction}
+Research code is often hard to rerun because environments, data and deployment steps are undocumented. We treat the research prototype as production software: versioned, tested, containerised and deployed. The task is multi-class prediction of forest cover from cartographic variables \cite{blackard1999}. \todo{Add 2--3 sentences motivating your approved research contribution and cite your baseline paper.}
+
+\section{Dataset and Models}
+\subsection{Dataset}
+We use the UCI Forest Cover Type data \cite{uci,blackard1999}: 581{,}012 observations, 7 classes, 10 continuous terrain variables plus wilderness area (4 one-hot columns) and soil type (40 one-hot columns). Rows with soil types 7, 8, 15 and 36 (406 rows) are removed, leaving 580{,}606; the one-hot groups are collapsed to two categorical inputs, giving 12 raw inputs. Distance-to-hydrology and mean hillshade are engineered and the numeric columns standardised, yielding 50 model inputs. The full 75~MB file (\texttt{dataset/covtype.csv}) and a stratified 20{,}000-row catalogue sample are committed. Split: stratified 80/20 (random state 42).
+
+\subsection{Models}
+The baseline is multinomial Logistic Regression. The contribution is a Random Forest \cite{breiman2001} with 100 trees, maximum depth 11 and minimum leaf size 15, both implemented in scikit-learn \cite{pedregosa2011}. Because the training files were pre-standardised and the scaler had not been saved, its mean and scale were recovered exactly from the data (maximum residual $\approx 10^{-14}$) so that the deployed system accepts real-world units.
+
+\section{System Architecture, DevOps Pipeline and Reproducibility}
+\subsection{Architecture}
+Three services share a Docker bridge network (Fig.~\ref{fig:arch}): a Next.js UI, a PHP 8.3 REST API (Apache, Composer, PHPUnit, PHPStan) and a Flask reference service. The PHP tier handles registration, login, the dataset catalogue and prediction history (SQLite), validates the 12 inputs, and runs preprocessing and Random Forest inference \emph{natively}: every tree is exported to flat JSON arrays, so no Python is needed at runtime. The Flask service loads the original scikit-learn pipeline and exists to prove parity. CORS is restricted to configured origins.
+
+\begin{figure}[t]
+\centering
+\fbox{\parbox{0.9\columnwidth}{\centering\small Browser $\rightarrow$ Next.js (:3000) $\rightarrow$ PHP API + native forest (:8080) $\dashrightarrow$ Flask reference (:5000, internal)}}
+\caption{Runtime architecture on one Docker network.}\label{fig:arch}
+\end{figure}
+
+\subsection{Containerisation}
+Each tier has its own multi-stage Dockerfile and \texttt{.dockerignore}. Images carry semantic tags (\texttt{v1.0.0}, \texttt{latest}) and all configuration comes from an \texttt{.env} file. \texttt{docker compose up -d --build} starts the platform with health-gated start-up order \cite{merkel2014}.
+
+\subsection{CI/CD}
+Pipeline~1 (\texttt{backend-ci.yml}) runs \texttt{php -l}, PHPStan and PHPUnit on backend changes only; Pipeline~2 (\texttt{frontend-ci.yml}) runs ESLint, TypeScript, Vitest and the production build on frontend changes only, so failures are isolated. Pipeline~3 (\texttt{integration-e2e.yml}) starts all containers and executes 19 end-to-end assertions (health, CORS, registration/login, catalogue, native and reference inference, parity, validation, history); the EC2 deployment job depends on its success.
+
+\subsection{Cloud deployment and configuration management}
+The stack runs on an AWS EC2 instance (\todo{instance type, region, OS}) with a security group exposing only ports 22, 80/443 and the application ports (\todo{list}). Measured cold build time: \todo{x min}; local \texttt{/predict} latency $\approx$ 90~ms (PHP built-in server; \todo{re-measure on EC2}). An idempotent Ansible playbook installs and verifies \texttt{htop}, \texttt{curl} and \texttt{net-tools} in every running container through the \texttt{community.docker.docker} connection; a second run reports zero changes.
+
+\subsection{Parity of the native PHP forest}
+PHPUnit compares the PHP forest with scikit-learn on 35 golden inputs (five reference rows and 30 random catalogue rows): predicted classes are identical and the maximum absolute probability difference is below $10^{-9}$; the live E2E gate repeats the check against the Flask container.
+
+\subsection{Reproducibility}
+\begin{lstlisting}
+git clone <repo> && cd semester-research-devops
+python ml-service/train.py   # optional: retrain
+cp .env.example .env
+docker compose up -d --build
+tests/e2e/e2e.sh
+\end{lstlisting}
+
+\section{Results}
+Table~\ref{tab:res} reports held-out performance (\input{results_note.tex}).
+\begin{table}[t]
+\centering\caption{Test-set performance (\%; precision/recall/F1 weighted, ROC-AUC one-vs-rest macro).}\label{tab:res}
+\begin{tabular}{lccccc}\toprule
+Model & Acc. & Prec. & Rec. & F1 & AUC \\\midrule
+\input{results_table.tex}
+\bottomrule\end{tabular}
+\end{table}
+The Random Forest outperforms the baseline on every metric. Train accuracy is 76.41\% against 76.11\% on test, a gap of 0.30 points, so there is no sign of overfitting. The original laboratory run gave 76.00\% and 72.54\%; the reproduced values differ by at most 0.11 points. \todo{Add per-class discussion (e.g.\ rare classes 4 and 5) and limitations.}
+
+\section{Conclusion}
+We showed that a research classifier can be delivered as a tested, containerised, cloud-hosted and automatically configured system whose results are regenerated by one command. Future work includes HTTPS termination, model versioning and a managed database.
+
+\bibliographystyle{IEEEtran}
+\bibliography{references}
+\end{document}
